@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>前端地图轨迹演示</title>
+    
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: Arial, sans-serif;
+        }
+        
+        .container {
+            display: flex;
+            height: 100vh;
+        }
+        
+        .sidebar {
+            width: 300px;
+            background: #f5f5f5;
+            padding: 20px;
+            overflow-y: auto;
+        }
+        
+        .map-container {
+            flex: 1;
+            position: relative;
+        }
+        
+        #map {
+            height: 100%;
+            width: 100%;
+        }
+        
+        .controls {
+            margin-bottom: 20px;
+        }
+        
+        .control-group {
+            margin-bottom: 15px;
+        }
+        
+        .control-group label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+        }
+        
+        .control-group button {
+            padding: 8px 15px;
+            margin: 5px 5px 5px 0;
+            border: none;
+            border-radius: 4px;
+            background: #007cba;
+            color: white;
+            cursor: pointer;
+        }
+        
+        .control-group button:hover {
+            background: #005a87;
+        }
+        
+        .control-group button:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        
+        .track-info {
+            background: white;
+            padding: 15px;
+            border-radius: 5px;
+            margin-top: 20px;
+        }
+        
+        .track-info h3 {
+            margin-top: 0;
+        }
+        
+        .progress-bar {
+            width: 100%;
+            height: 20px;
+            background: #f0f0f0;
+            border-radius: 10px;
+            overflow: hidden;
+            margin: 10px 0;
+        }
+        
+        .progress-fill {
+            height: 100%;
+            background: #4CAF50;
+            width: 0%;
+            transition: width 0.3s ease;
+        }
+        
+        @media (max-width: 768px) {
+            .container {
+                flex-direction: column;
+            }
+            
+            .sidebar {
+                width: 100%;
+                height: 200px;
+            }
+            
+            .map-container {
+                height: calc(100vh - 200px);
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="sidebar">
+            <h2>地图轨迹演示</h2>
+            
+            <div class="controls">
+                <div class="control-group">
+                    <label>轨迹控制</label>
+                    <button onclick="startSimulation()">开始模拟</button>
+                    <button onclick="pauseSimulation()">暂停</button>
+                    <button onclick="resetSimulation()">重置</button>
+                </div>
+                
+                <div class="control-group">
+                    <label>地图图层</label>
+                    <button onclick="switchToStreet()">街道图</button>
+                    <button onclick="switchToSatellite()">卫星图</button>
+                </div>
+                
+                <div class="control-group">
+                    <label>轨迹样式</label>
+                    <button onclick="changeTrackColor('red')">红色</button>
+                    <button onclick="changeTrackColor('blue')">蓝色</button>
+                    <button onclick="changeTrackColor('green')">绿色</button>
+                </div>
+                
+                <div class="control-group">
+                    <label>实时功能</label>
+                    <button onclick="toggleRealTimeUpdate()">实时更新</button>
+                    <button onclick="addRandomPoint()">添加随机点</button>
+                </div>
+            </div>
+            
+            <div class="track-info">
+                <h3>轨迹信息</h3>
+                <p><strong>总距离:</strong> <span id="totalDistance">0</span> 公里</p>
+                <p><strong>当前速度:</strong> <span id="currentSpeed">0</span> km/h</p>
+                <p><strong>进度:</strong></p>
+                <div class="progress-bar">
+                    <div class="progress-fill" id="progressFill"></div>
+                </div>
+                <p><strong>轨迹点数:</strong> <span id="pointCount">0</span></p>
+                <p><strong>用时:</strong> <span id="duration">00:00</span></p>
+            </div>
+        </div>
+        
+        <div class="map-container">
+            <div id="map"></div>
+        </div>
+    </div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    
+    <script>
+        // 全局变量
+        let map;
+        let currentTrack = [];
+        let trackPolyline;
+        let currentMarker;
+        let animationTimer;
+        let isAnimating = false;
+        let currentIndex = 0;
+        let realTimeUpdateInterval;
+        let startTime;
+        
+        // 模拟轨迹数据 (北京周边)
+        const simulationTrack = [
+            [39.9042, 116.4074], // 天安门
+            [39.9142, 116.4174],
+            [39.9242, 116.4274],
+            [39.9342, 116.4374],
+            [39.9442, 116.4474],
+            [39.9542, 116.4574],
+            [39.9642, 116.4674],
+            [39.9742, 116.4774],
+            [39.9842, 116.4874],
+            [39.9942, 116.4974]
+        ];
+        
+        // 初始化地图
+        function initMap() {
+            map = L.map('map').setView([39.9042, 116.4074], 13);
+            
+            // 默认街道图层
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '© OpenStreetMap contributors'
+            }).addTo(map);
+            
+            // 初始化轨迹线
+            trackPolyline = L.polyline([], {
+                color: 'red',
+                weight: 4,
+                opacity: 0.8
+            }).addTo(map);
+            
+            // 初始化当前位置标记
+            currentMarker = L.marker([39.9042, 116.4074], {
+                icon: L.divIcon({
+                    className: 'current-position',
+                    html: '<div style="background: red; width: 12px; height: 12px; border-radius: 50%; border: 2px solid white;"></div>',
+                    iconSize: [16, 16],
+                    iconAnchor: [8, 8]
+                })
+            }).addTo(map);
+        }
+        
+        // 开始模拟
+        function startSimulation() {
+            if (isAnimating) return;
+            
+            isAnimating = true;
+            startTime = Date.now();
+            currentIndex = 0;
+            currentTrack = [];
+            
+            animationTimer = setInterval(() => {
+                if (currentIndex < simulationTrack.length) {
+                    const point = simulationTrack[currentIndex];
+                    currentTrack.push(point);
+                    
+                    // 更新轨迹线
+                    trackPolyline.setLatLngs(currentTrack);
+                    
+                    // 更新当前位置标记
+                    currentMarker.setLatLng(point);
+                    
+                    // 更新地图中心
+                    map.setView(point, map.getZoom());
+                    
+                    // 更新信息面板
+                    updateTrackInfo();
+                    
+                    currentIndex++;
+                } else {
+                    // 动画结束
+                    clearInterval(animationTimer);
+                    isAnimating = false;
+                }
+            }, 1000); // 每秒一个点
+        }
+        
+        // 暂停模拟
+        function pauseSimulation() {
+            if (animationTimer) {
+                clearInterval(animationTimer);
+                isAnimating = false;
+            }
+        }
+        
+        // 重置模拟
+        function resetSimulation() {
+            pauseSimulation();
+            currentIndex = 0;
+            currentTrack = [];
+            trackPolyline.setLatLngs([]);
+            currentMarker.setLatLng([39.9042, 116.4074]);
+            map.setView([39.9042, 116.4074], 13);
+            updateTrackInfo();
+        }
+        
+        // 切换到街道图
+        function switchToStreet() {
+            map.eachLayer(layer => {
+                if (layer instanceof L.TileLayer) {
+                    map.removeLayer(layer);
+                }
+            });
+            
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '© OpenStreetMap contributors'
+            }).addTo(map);
+        }
+        
+        // 切换到卫星图
+        function switchToSatellite() {
+            map.eachLayer(layer => {
+                if (layer instanceof L.TileLayer) {
+                    map.removeLayer(layer);
+                }
+            });
+            
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+                attribution: '© Esri'
+            }).addTo(map);
+        }
+        
+        // 改变轨迹颜色
+        function changeTrackColor(color) {
+            trackPolyline.setStyle({ color: color });
+        }
+        
+        // 切换实时更新
+        function toggleRealTimeUpdate() {
+            if (realTimeUpdateInterval) {
+                clearInterval(realTimeUpdateInterval);
+                realTimeUpdateInterval = null;
+            } else {
+                // 模拟实时更新
+                realTimeUpdateInterval = setInterval(() => {
+                    if (currentTrack.length > 0) {
+                        const lastPoint = currentTrack[currentTrack.length - 1];
+                        const newPoint = [
+                            lastPoint[0] + (Math.random() - 0.5) * 0.001,
+                            lastPoint[1] + (Math.random() - 0.5) * 0.001
+                        ];
+                        
+                        currentTrack.push(newPoint);
+                        trackPolyline.setLatLngs(currentTrack);
+                        currentMarker.setLatLng(newPoint);
+                        updateTrackInfo();
+                    }
+                }, 2000);
+            }
+        }
+        
+        // 添加随机点
+        function addRandomPoint() {
+            const center = map.getCenter();
+            const randomPoint = [
+                center.lat + (Math.random() - 0.5) * 0.01,
+                center.lng + (Math.random() - 0.5) * 0.01
+            ];
+            
+            currentTrack.push(randomPoint);
+            trackPolyline.setLatLngs(currentTrack);
+            
+            // 添加标记
+            L.marker(randomPoint, {
+                icon: L.divIcon({
+                    className: 'random-point',
+                    html: '<div style="background: blue; width: 8px; height: 8px; border-radius: 50%; border: 1px solid white;"></div>',
+                    iconSize: [10, 10],
+                    iconAnchor: [5, 5]
+                })
+            }).addTo(map);
+            
+            updateTrackInfo();
+        }
+        
+        // 更新轨迹信息
+        function updateTrackInfo() {
+            // 计算总距离
+            let totalDistance = 0;
+            for (let i = 1; i < currentTrack.length; i++) {
+                const prev = currentTrack[i - 1];
+                const curr = currentTrack[i];
+                totalDistance += calculateDistance(prev[0], prev[1], curr[0], curr[1]);
+            }
+            
+            // 计算当前速度 (模拟)
+            const currentSpeed = Math.random() * 60 + 20; // 20-80 km/h
+            
+            // 计算进度
+            const progress = simulationTrack.length > 0 ? 
+                (currentIndex / simulationTrack.length) * 100 : 0;
+            
+            // 计算用时
+            const duration = startTime ? 
+                formatDuration(Date.now() - startTime) : '00:00';
+            
+            // 更新UI
+            document.getElementById('totalDistance').textContent = totalDistance.toFixed(2);
+            document.getElementById('currentSpeed').textContent = currentSpeed.toFixed(1);
+            document.getElementById('progressFill').style.width = progress + '%';
+            document.getElementById('pointCount').textContent = currentTrack.length;
+            document.getElementById('duration').textContent = duration;
+        }
+        
+        // 计算两点间距离 (Haversine公式)
+        function calculateDistance(lat1, lon1, lat2, lon2) {
+            const R = 6371; // 地球半径 (公里)
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+                    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                    Math.sin(dLon/2) * Math.sin(dLon/2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+            return R * c;
+        }
+        
+        // 格式化时间
+        function formatDuration(ms) {
+            const seconds = Math.floor(ms / 1000);
+            const minutes = Math.floor(seconds / 60);
+            const remainingSeconds = seconds % 60;
+            return `${minutes.toString().padStart(2, '0')}:${remainingSeconds.toString().padStart(2, '0')}`;
+        }
+        
+        // 页面加载完成后初始化
+        document.addEventListener('DOMContentLoaded', () => {
+            initMap();
+            updateTrackInfo();
+        });
+        
+        // 模拟WebSocket连接 (演示用)
+        function simulateWebSocketConnection() {
+            // 这里可以展示如何建立WebSocket连接
+            console.log('模拟WebSocket连接建立');
+            
+            // 模拟接收实时数据
+            setInterval(() => {
+                const mockData = {
+                    lat: 39.9042 + Math.random() * 0.01,
+                    lng: 116.4074 + Math.random() * 0.01,
+                    speed: Math.random() * 60 + 20,
+                    timestamp: Date.now()
+                };
+                
+                console.log('接收到实时位置数据:', mockData);
+            }, 5000);
+        }
+        
+        // 模拟GeoJSON数据处理
+        function processGeoJSONTrack(geoJsonData) {
+            if (geoJsonData.geometry && geoJsonData.geometry.type === 'LineString') {
+                const coordinates = geoJsonData.geometry.coordinates;
+                const trackPoints = coordinates.map(coord => [coord[1], coord[0]]); // 转换经纬度顺序
+                
+                trackPolyline.setLatLngs(trackPoints);
+                map.fitBounds(trackPolyline.getBounds());
+                
+                console.log('GeoJSON轨迹数据已加载');
+            }
+        }
+        
+        // 启动模拟连接
+        simulateWebSocketConnection();
+    </script>
+</body>
+</html>
